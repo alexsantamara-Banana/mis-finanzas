@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mis finanzas</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0f6b57">
+<style>body{margin:0}[hidden]{display:none!important}
+/* una columna, pestañas, cifra principal arriba */
+:root{--bg:#f3f6f5;--card:#fff;--fg:#14231f;--mut:#566964;--line:#d8e2df;--acc:#0f6b57;--on:#fff;--bad:#a83232}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1716;--card:#18231f;--fg:#e8f1ee;--mut:#9db3ad;--line:#2b3b36;--acc:#5fd0b2;--on:#08201a;--bad:#ff8f8f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1716;--card:#18231f;--fg:#e8f1ee;--mut:#9db3ad;--line:#2b3b36;--acc:#5fd0b2;--on:#08201a;--bad:#ff8f8f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding-block:16px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:20px;margin:0 0 12px}h2{font-size:15px;margin:20px 0 8px}
+nav{display:flex;gap:4px;overflow-x:auto;margin-bottom:14px}
+nav button{flex:1 0 auto;padding:8px 6px;font-size:13px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.p,nav button[aria-selected="true"]{background:var(--acc);border-color:var(--acc);color:var(--on);font-weight:600}
+button:disabled{opacity:.5}
+.big{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mut{color:var(--mut);font-size:13px}.bad{color:var(--bad)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.act{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+progress{width:100%;height:8px;accent-color:var(--acc)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);width:min(420px,calc(100% - 32px));box-sizing:border-box}
+label{display:block;margin:10px 0;font-size:13px;color:var(--mut)}
+input{display:block;width:100%;box-sizing:border-box;font:16px system-ui;padding:9px;margin-top:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+</style></head><body>
+<main id="login">
+<h1>Mis finanzas</h1>
+<p id="lt" class="mut"></p>
+<form id="lf">
+<label>Usuario<input id="u" autocomplete="username" autocapitalize="none" required></label>
+<label>Contraseña<input id="p" type="password" autocomplete="current-password" required></label>
+<label id="p2l">Repite la contraseña<input id="p2" type="password" autocomplete="new-password"></label>
+<p id="le" class="bad" role="alert"></p>
+<div class="act"><button class="p" id="lb"></button></div>
+</form>
+<label>Restaurar un respaldo<input type="file" id="imp" accept=".json,application/json"></label>
+</main>
+<main id="app" hidden>
+<h1>Mis finanzas</h1>
+<p id="msg" class="mut" role="status"></p>
+<nav id="nav"></nav>
+<div id="view"></div>
+<div class="act"><button type="button" id="exp">Descargar respaldo</button><button type="button" id="out">Cerrar sesión</button></div>
+</main>
+<dialog id="dlg"><form id="form" novalidate><h2 id="dt"></h2><div id="fields"></div><p id="err" class="bad" role="alert"></p><div class="act"><button class="p" id="save">Guardar</button><button type="button" id="cancel">Cancelar</button></div></form></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const cop=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const hoy=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const mes=()=>hoy().slice(0,7);
+let col=null,items=[],tab='Resumen',ready=false;
+const of=k=>items.filter(i=>i.k===k);
+const sum=a=>a.reduce((t,i)=>t+(+i.valor||0),0);
+const abonos=id=>of('abono').filter(a=>a.ref===id);
+const pagado=d=>(+d.previo||0)+sum(abonos(d.id));
+const saldo=d=>Math.max(0,(+d.total||0)-pagado(d));
+const ahorrado=a=>sum(of('aporte').filter(x=>x.ref===a.id));
+const pago=f=>items.find(i=>i.id==='pf-'+f.id+'-'+mes());
+const ingreso=()=>+(items.find(i=>i.id==='ingreso')?.valor||0);
+const btn=(t,act,id,c='')=>`<button type="button" class="${c}" data-a="${act}" data-id="${esc(id||'')}" ${ready?'':'disabled'}>${t}</button>`;
+const line=(a,b)=>`<div class="row"><span>${a}</span><strong>${b}</strong></div>`;
+const vacio=t=>`<p class="mut">${t}</p>`;
+
+const views={
+Resumen(){
+ const m=x=>x.fecha?.startsWith(mes());
+ const fijos=of('fijo').reduce((t,f)=>t+(pago(f)?+pago(f).valor:+f.valor),0);
+ const g=sum(of('gasto').filter(m)),ab=sum(of('abono').filter(m)),ap=sum(of('aporte').filter(m));
+ const libre=ingreso()-fijos-g-ab-ap, debe=of('deuda').reduce((t,d)=>t+saldo(d),0);
+ const pend=of('fijo').filter(f=>!pago(f)).sort((a,b)=>a.dia-b.dia);
+ return `<div class="box"><div class="mut">Te queda libre este mes</div><div class="big ${libre<0?'bad':''}">${cop(libre)}</div>
+ ${line('Ingresos del mes',cop(ingreso()))}${line('Gastos fijos',cop(fijos))}${line('Otros gastos',cop(g))}${line('Abonos a deudas',cop(ab))}${line('Ahorro del mes',cop(ap))}
+ <div class="act">${btn(ingreso()?'Cambiar ingreso mensual':'Poner ingreso mensual','ingreso','','p')}</div></div>
+ <div class="box">${line('Debes en total',cop(debe))}${line('Has pagado de tus deudas',cop(of('deuda').reduce((t,d)=>t+pagado(d),0)))}${line('Tienes ahorrado',cop(of('ahorro').reduce((t,a)=>t+ahorrado(a),0)))}</div>
+ <h2>Fijos por pagar este mes</h2>${pend.map(f=>`<div class="box">${line(esc(f.nombre)+' <span class="mut">día '+esc(f.dia)+'</span>',cop(f.valor))}</div>`).join('')||vacio(of('fijo').length?'Todo pagado.':'Agrega tus gastos fijos en la pestaña Fijos.')}`},
+Deudas(){
+ return `<div class="act">${btn('Agregar deuda','deuda','','p')}</div><h2>Tus deudas</h2>`+(of('deuda').map(d=>`<div class="box">${line(esc(d.nombre),cop(saldo(d)))}
+ <progress max="${+d.total||1}" value="${Math.min(pagado(d),+d.total)}"></progress>
+ <div class="mut">Pagado ${cop(pagado(d))} de ${cop(d.total)}${saldo(d)?'':' · Saldada'}</div>
+ ${abonos(d.id).sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(a=>`<div class="row mut"><span>${esc(a.fecha)} · ${cop(a.valor)}</span>${btn('Borrar','del',a.id)}</div>`).join('')}
+ <div class="act">${saldo(d)?btn('Abonar','abono',d.id,'p'):''}${btn('Editar','deuda',d.id)}${btn('Borrar','del',d.id)}</div></div>`).join('')||vacio('Aún no hay deudas. Agrega la primera con su valor total y lo que ya pagaste.'))},
+Fijos(){
+ return `<div class="act">${btn('Agregar gasto fijo','fijo','','p')}</div><p class="mut">Arriendo, servicios, internet, suscripciones. No repitas aquí las cuotas que registras como abonos.</p>`+(of('fijo').sort((a,b)=>a.dia-b.dia).map(f=>`<div class="box">${line(esc(f.nombre),cop(f.valor))}<div class="mut">Día ${esc(f.dia)} · ${pago(f)?'Pagado este mes':'Pendiente'}</div>
+ <div class="act">${pago(f)?btn('Desmarcar pago','del',pago(f).id):btn('Marcar pagado','pagar',f.id,'p')}${btn('Editar','fijo',f.id)}${btn('Borrar','del',f.id)}</div></div>`).join('')||vacio('Aún no hay gastos fijos.'))},
+Gastos(){
+ const g=of('gasto').filter(x=>x.fecha?.startsWith(mes())).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ return `<div class="act">${btn('Anotar gasto','gasto','','p')}</div><h2>Este mes: ${cop(sum(g))}</h2>`+(g.map(x=>`<div class="box">${line(esc(x.nombre),cop(x.valor))}<div class="row mut"><span>${esc(x.fecha)}</span>${btn('Borrar','del',x.id)}</div></div>`).join('')||vacio('Sin gastos anotados este mes.'))},
+Ahorros(){
+ return `<div class="act">${btn('Crear meta de ahorro','ahorro','','p')}</div><h2>Tus metas</h2>`+(of('ahorro').map(a=>`<div class="box">${line(esc(a.nombre),cop(ahorrado(a)))}<progress max="${+a.total||1}" value="${Math.max(0,Math.min(ahorrado(a),+a.total))}"></progress><div class="mut">Meta ${cop(a.total)}</div>
+ <div class="act">${btn('Guardar plata','aporte',a.id,'p')}${ahorrado(a)>0?btn('Retirar','retiro',a.id):''}${btn('Editar','ahorro',a.id)}${btn('Borrar','del',a.id)}</div></div>`).join('')||vacio('Aún no tienes metas.'))}
+};
+function render(){
+ $('#nav').innerHTML=Object.keys(views).map(t=>`<button type="button" data-tab="${t}" aria-selected="${t===tab}">${t}</button>`).join('');
+ $('#view').innerHTML=views[tab]();
+}
+
+const F={nombre:['Nombre','text'],total:['Valor total','money'],previo:['Ya pagado antes de usar la app','money0'],valor:['Valor','money'],dia:['Día del mes en que se paga (1-31)','number'],fecha:['Fecha','date']};
+const forms={deuda:['Deuda',['nombre','total','previo']],fijo:['Gasto fijo',['nombre','valor','dia']],gasto:['Gasto',['nombre','valor','fecha']],ahorro:['Meta de ahorro',['nombre','total']],abono:['Abono',['valor','fecha']],aporte:['Guardar plata',['valor','fecha']],retiro:['Retirar ahorro',['valor','fecha']],ingreso:['Ingreso mensual',['valor']]};
+let ctx=null;
+function abrir(kind,id){
+ const own=['abono','aporte','retiro'].includes(kind);
+ const cur=kind==='ingreso'?items.find(i=>i.id==='ingreso'):own?null:items.find(i=>i.id===id);
+ ctx={kind,id,cur};
+ $('#dt').textContent=forms[kind][0];$('#err').textContent='';$('#save').disabled=false;
+ $('#fields').innerHTML=forms[kind][1].map(k=>{const[l,t]=F[k];const v=cur?.[k]??(k==='fecha'?hoy():'');
+  return `<label>${l}<input name="${k}" id="f-${k}" type="${t.startsWith('money')?'text':t}" ${t.startsWith('money')?'inputmode="numeric" placeholder="0"':''} value="${esc(v)}"></label>`}).join('');
+ $('#dlg').showModal();
+}
+const fail=e=>{$('#msg').textContent='No se pudo guardar. Revisa el espacio libre del celular e inténtalo de nuevo.';console.warn(e)};
+$('#form').onsubmit=async e=>{
+ e.preventDefault();
+ const{kind,id,cur}=ctx,o={};
+ for(const k of forms[kind][1]){
+  let v=$('#f-'+k).value.trim();const t=F[k][1];
+  if(t.startsWith('money')){v=v.replace(/[$.\s]/g,'');if(v===''&&t==='money0')v='0';if(!/^\d+$/.test(v)||(t==='money'&&+v<=0))return $('#err').textContent='Escribe '+F[k][0].toLowerCase()+' en pesos, sin decimales.';v=+v}
+  else if(k==='dia'){v=+v;if(!Number.isInteger(v)||v<1||v>31)return $('#err').textContent='El día debe estar entre 1 y 31.'}
+  else if(!v)return $('#err').textContent='Falta: '+F[k][0].toLowerCase()+'.';
+  o[k]=v;
+ }
+ if(kind==='deuda'){if(o.previo+(cur?sum(abonos(cur.id)):0)>o.total)return $('#err').textContent='Lo pagado supera el valor total.'}
+ if(kind==='abono'){const d=items.find(i=>i.id===id);if(o.valor>saldo(d))return $('#err').textContent='Solo debes '+cop(saldo(d))+'.';o.ref=id}
+ if(kind==='aporte'||kind==='retiro'){o.ref=id;if(kind==='retiro'){const a=ahorrado({id});if(o.valor>a)return $('#err').textContent='Solo tienes '+cop(a)+'.';o.valor=-o.valor}}
+ o.k=kind==='retiro'?'aporte':kind;
+ $('#save').disabled=true;
+ const ref=kind==='ingreso'?col.doc('ingreso'):cur?col.doc(cur.id):col.doc();
+ $('#dlg').close();
+ try{await ref.set(o);$('#msg').textContent=''}catch(err){fail(err)}
+};
+$('#cancel').onclick=()=>$('#dlg').close();
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;return render()}
+ const{a,id}=b.dataset;if(!a||!col)return;
+ try{
+  if(a==='del'){
+   if(!b.dataset.sure){b.dataset.sure=1;b.textContent='¿Seguro? Toca otra vez';b.classList.add('bad');return}
+   b.disabled=true;
+   for(const h of items.filter(i=>i.ref===id))await col.doc(h.id).delete();
+   await col.doc(id).delete();
+  }else if(a==='pagar'){const f=items.find(i=>i.id===id);b.disabled=true;await col.doc('pf-'+id+'-'+mes()).set({k:'pagofijo',ref:id,valor:f.valor,fecha:hoy()})}
+  else abrir(a,id);
+ }catch(err){fail(err)}
+});
+
+
+const KEY='finanzas.v1';
+let key=null,meta=null,oculta=0,cola=Promise.resolve();
+const leer=()=>JSON.parse(localStorage.getItem(KEY)||'null');
+const b64=a=>{let s='';new Uint8Array(a).forEach(x=>s+=String.fromCharCode(x));return btoa(s)};
+const bin=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function derivar(pass,salt){
+ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function guardar(lista){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(lista)));
+ localStorage.setItem(KEY,JSON.stringify({...meta,iv:b64(iv),data:b64(data)}));
+}
+// cada cambio se cifra y se guarda, uno a la vez
+function cambiar(f){
+ const r=cola.then(async()=>{if(!key)throw new Error('cerrada');const nueva=f(items);await guardar(nueva);items=nueva;render()});
+ cola=r.catch(()=>{});return r;
+}
+const almacen={doc:(id=crypto.randomUUID())=>({
+ set:o=>cambiar(l=>[...l.filter(i=>i.id!==id),{...o,id}]),
+ delete:()=>cambiar(l=>l.filter(i=>i.id!==id))
+})};
+function pantalla(){
+ const nueva=!leer();
+ $('#lt').textContent=nueva?'Crea tu cuenta. Queda solo en este celular y la contraseña no se puede recuperar.':'Inicia sesión.';
+ $('#lb').textContent=nueva?'Crear cuenta':'Entrar';
+ $('#p2l').hidden=!nueva;$('#le').textContent='';
+}
+function salir(){
+ key=null;items=[];col=null;ready=false;tab='Resumen';
+ $('#dlg').close();$('#view').innerHTML='';$('#fields').innerHTML='';$('#msg').textContent='';
+ $('#app').hidden=true;$('#login').hidden=false;$('#lf').reset();pantalla();
+}
+$('#lf').onsubmit=async e=>{
+ e.preventDefault();
+ const u=$('#u').value.trim().toLowerCase(),p=$('#p').value,g=leer();
+ const err=t=>{$('#le').textContent=t;$('#lb').disabled=false};
+ if(!u)return err('Escribe tu usuario.');
+ if(!g&&p.length<8)return err('La contraseña debe tener al menos 8 caracteres.');
+ if(!g&&p!==$('#p2').value)return err('Las contraseñas no coinciden.');
+ $('#lb').disabled=true;
+ try{
+  if(g){
+   if(u!==g.user)return err('Usuario o contraseña incorrectos.');
+   key=await derivar(p,bin(g.salt));
+   const claro=await crypto.subtle.decrypt({name:'AES-GCM',iv:bin(g.iv)},key,bin(g.data));
+   items=JSON.parse(new TextDecoder().decode(claro));meta={user:g.user,salt:g.salt};
+  }else{
+   const salt=crypto.getRandomValues(new Uint8Array(16));
+   key=await derivar(p,salt);meta={user:u,salt:b64(salt)};items=[];await guardar(items);
+   navigator.storage?.persist?.();
+  }
+ }catch(x){key=null;return err(g?'Usuario o contraseña incorrectos.':'No se pudo crear la cuenta en este navegador.')}
+ $('#lb').disabled=false;$('#lf').reset();
+ col=almacen;ready=true;$('#login').hidden=true;$('#app').hidden=false;render();
+};
+$('#out').onclick=salir;
+$('#exp').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([localStorage.getItem(KEY)],{type:'application/json'}));
+ a.download='respaldo-finanzas-'+hoy()+'.json';a.click();
+};
+$('#imp').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  const t=await f.text(),o=JSON.parse(t);
+  if(!o.user||!o.salt||!o.iv||!o.data)throw 0;
+  if(leer()&&!confirm('Esto reemplaza los datos de este celular. ¿Continuar?'))return;
+  localStorage.setItem(KEY,t);pantalla();$('#le').textContent='Respaldo cargado. Entra con su usuario y contraseña.';
+ }catch(x){$('#le').textContent='Ese archivo no es un respaldo válido.'}
+ finally{e.target.value=''}
+};
+// se bloquea si sales de la app por más de 2 minutos
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)oculta=Date.now();else if(key&&Date.now()-oculta>120000)salir();
+});
+pantalla();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body></html>
